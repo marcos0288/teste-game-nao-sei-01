@@ -13,8 +13,8 @@ Controles (todos os modos):
 
 Novidades:
 - Mira automática, dash com recarga, invulnerabilidade após dano
-- 3 tipos de inimigos (comum, veloz, tanque) liberados com o tempo
-- Dificuldade crescente (spawn acelera, vida dos inimigos escala)
+- 6 tipos de inimigos (comum, veloz, tanque, brutamontes, caçador e flagelo)
+- Dificuldade crescente por tempo e abates (a cada 5 abates, spawn acelera sem limite fixo)
 - Gemas de XP com ímã de coleta; XP necessário por nível cresce
 - 8 upgrades (cartas sem repetição), com limite de acúmulo
 - Partículas, tremor de tela, pontuação e recorde salvo
@@ -63,6 +63,12 @@ CONFIG: dict = {
                    "xp": 1, "unlock": 25, "weight": 3, "color": "#ff9f43"},
         "tank": {"name": "Tanque", "hp": 8, "speed": 58.0, "radius": 26, "dmg": 2,
                  "xp": 3, "unlock": 50, "weight": 2, "color": "#8e6bd8"},
+        "brute": {"name": "Brutamontes", "hp": 16, "speed": 48.0, "radius": 30, "dmg": 3,
+                  "xp": 6, "unlock": 90, "weight": 2, "color": "#b84fdb"},
+        "hunter": {"name": "Caçador", "hp": 10, "speed": 145.0, "radius": 16, "dmg": 2,
+                   "xp": 5, "unlock": 150, "weight": 2, "color": "#e67e22"},
+        "overlord": {"name": "Flagelo", "hp": 30, "speed": 72.0, "radius": 34, "dmg": 4,
+                     "xp": 12, "unlock": 240, "weight": 1, "color": "#e84363"},
     },
     "upgrades": [
         {"id": "dmg", "title": "+1 de Dano", "desc": "Cada tiro causa +1 de dano.", "max": 99},
@@ -234,7 +240,10 @@ class GameState:
     @property
     def spawn_interval(self) -> float:
         sp = CONFIG["spawn"]
-        return max(sp["min"], sp["start"] * (sp["decay"] ** self.elapsed_time))
+        # A cada 5 abates, o intervalo diminui 2,5%; o divisor cresce sem limite.
+        time_interval = max(sp["min"], sp["start"] * (sp["decay"] ** self.elapsed_time))
+        kill_tiers = self.kills // 5
+        return time_interval / (1.0 + kill_tiers * 0.025)
 
     @property
     def dash_ready(self) -> bool:
@@ -272,7 +281,7 @@ class GameState:
                 x, y = WIDTH - margin, random.uniform(margin, HEIGHT - margin)
             if math.hypot(x - self.player_x, y - self.player_y) > 220:
                 break
-        scale = int(self.elapsed_time / (60 if kind == "tank" else 90))
+        scale = int(self.elapsed_time / (60 if kind in ("tank", "brute", "overlord") else 90))
         hp = t["hp"] + scale
         self.mobs.append(Mob(kind, x, y, hp, hp, t["speed"], t["radius"], t["dmg"], t["xp"], hex_to_rgb(t["color"])))
 
@@ -433,9 +442,11 @@ class GameState:
 
         # spawn
         self.spawn_timer += dt
-        while self.spawn_timer >= self.spawn_interval:
+        spawned_this_frame = 0
+        while self.spawn_timer >= self.spawn_interval and spawned_this_frame < 8:
             self.spawn_timer -= self.spawn_interval
             self.spawn_mob()
+            spawned_this_frame += 1
 
         # projéteis
         alive: List[Bullet] = []
@@ -568,7 +579,11 @@ _CANVAS_TEMPLATE = r"""
   function reset() { S = newState(); spawnMob(); spawnMob(); }
 
   const xpNeeded = () => C.xp_base + (S.level - 1) * C.xp_step;
-  const spawnInterval = () => Math.max(C.spawn.min, C.spawn.start * Math.pow(C.spawn.decay, S.t));
+  const spawnInterval = () => {
+    const timeInterval = Math.max(C.spawn.min, C.spawn.start * Math.pow(C.spawn.decay, S.t));
+    const killTiers = Math.floor(S.kills / 5);
+    return timeInterval / (1 + killTiers * 0.025);
+  };
 
   function burst(x, y, color, n, sp) {
     for (let i = 0; i < n; i++) {
@@ -598,7 +613,7 @@ _CANVAS_TEMPLATE = r"""
       if (side === 3) { x = W - m; y = Math.random() * (H - 2 * m) + m; }
       if (Math.hypot(x - S.px, y - S.py) > 220) break;
     }
-    const hp = t.hp + Math.floor(S.t / (kind === "tank" ? 60 : 90));
+    const hp = t.hp + Math.floor(S.t / (["tank", "brute", "overlord"].includes(kind) ? 60 : 90));
     S.mobs.push({ kind, x, y, hp, maxHp: hp, speed: t.speed, r: t.radius, dmg: t.dmg, xp: t.xp, color: t.color, flash: 0 });
   }
 
@@ -729,7 +744,12 @@ _CANVAS_TEMPLATE = r"""
     }
 
     s.spawnT += dt;
-    while (s.spawnT >= spawnInterval()) { s.spawnT -= spawnInterval(); spawnMob(); }
+    let spawnedThisFrame = 0;
+    while (s.spawnT >= spawnInterval() && spawnedThisFrame < 8) {
+      s.spawnT -= spawnInterval();
+      spawnMob();
+      spawnedThisFrame++;
+    }
 
     const alive = [];
     for (const b of s.bullets) {
@@ -929,7 +949,7 @@ def run_streamlit() -> None:
             show_df(
                 pd.DataFrame(
                     [
-                        {"Parâmetro": "Spawn", "Regra": "Começa em 1 mob a cada 4s e acelera até 0,8s"},
+                        {"Parâmetro": "Spawn", "Regra": "Acelera com o tempo e mais 2,5% a cada 5 abates; escala sem limite fixo"},
                         {"Parâmetro": "Mira", "Regra": "Automática no inimigo mais próximo"},
                         {"Parâmetro": "Dash", "Regra": "S/Espaço — invulnerável, recarga de 1,4s"},
                         {"Parâmetro": "Dano recebido", "Regra": "Por contato, com 0,6s de invulnerabilidade"},
