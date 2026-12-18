@@ -613,3 +613,105 @@ def run_pygame() -> None:
         keys = pygame.key.get_pressed()
         move_x = (1 if keys[pygame.K_RIGHT] else 0) - (1 if keys[pygame.K_LEFT] else 0)
         move_y = (1 if keys[pygame.K_DOWN] else 0) - (1 if keys[pygame.K_UP] else 0)
+        state.update(dt, move_x, move_y, keys[pygame.K_a])
+
+        screen.fill((15, 19, 28))
+        for x in range(40, WIDTH, 60):
+            for y in range(40, HEIGHT, 60):
+                pygame.draw.rect(screen, (38, 48, 66), (x - 1, y - 1, 3, 3))
+
+        pygame.draw.circle(screen, (16, 185, 129), (int(state.player_x), int(state.player_y)), state.player_radius)
+        pygame.draw.circle(screen, (209, 250, 229), (int(state.player_x), int(state.player_y)), state.player_radius + 5, 2)
+        aim_end = (
+            int(state.player_x + state.aim_dir[0] * (state.player_radius + 16)),
+            int(state.player_y + state.aim_dir[1] * (state.player_radius + 16)),
+        )
+        pygame.draw.line(screen, (254, 240, 138), (int(state.player_x), int(state.player_y)), aim_end, 3)
+
+        for bullet in state.bullets:
+            pygame.draw.circle(screen, (250, 204, 21), (int(bullet.x), int(bullet.y)), bullet.radius)
+
+        for mob in state.mobs:
+            is_blue = mob.kind == "blue"
+            color = (37, 99, 235) if is_blue else (220, 38, 38)
+            border = (147, 197, 253) if is_blue else (252, 165, 165)
+            pygame.draw.circle(screen, color, (int(mob.x), int(mob.y)), mob.radius)
+            pygame.draw.circle(screen, border, (int(mob.x), int(mob.y)), mob.radius, 2)
+            bw = 52 if is_blue else 34
+            ratio = max(0.0, mob.hp / mob.max_hp)
+            pygame.draw.rect(screen, (15, 23, 42), (mob.x - bw / 2, mob.y - mob.radius - 14, bw, 7))
+            pygame.draw.rect(screen, border, (mob.x - bw / 2, mob.y - mob.radius - 14, bw * ratio, 7))
+
+        hud_bar = pygame.Rect(14, 12, WIDTH - 28, 42)
+        pygame.draw.rect(screen, (15, 23, 42), hud_bar, border_radius=6)
+        pygame.draw.rect(screen, (51, 65, 85), hud_bar, width=1, border_radius=6)
+        blue_status = "ATIVO" if state.kills >= BLUE_MOB_KILL_THRESHOLD else f"em {BLUE_MOB_KILL_THRESHOLD - state.kills}"
+        hud = (
+            f"HP: {state.hp}/{state.max_hp}  |  LVL: {state.level}  |  XP: {state.xp}/{XP_PER_LEVEL}  |  "
+            f"DMG: {state.damage}  |  ATK: {state.attack_speed:.0f}/s  |  ABATES: {state.kills}  |  AZUL: {blue_status}"
+        )
+        screen.blit(font.render(hud, True, (248, 250, 252)), (26, 23))
+
+        card_rects = []
+        if state.choosing_upgrade:
+            card_w, card_h, gap = 320, 220, 36
+            start_x = (WIDTH - (card_w * 3 + gap * 2)) // 2
+            for i, card in enumerate(state.current_cards):
+                rect = pygame.Rect(start_x + i * (card_w + gap), 230, card_w, card_h)
+                card_rects.append(rect)
+                pygame.draw.rect(screen, (30, 41, 59), rect, border_radius=12)
+                pygame.draw.rect(screen, (250, 204, 21), rect, width=3, border_radius=12)
+                screen.blit(font_card.render(f"{i+1}", True, (253, 224, 71)), (rect.x + 22, rect.y + 54))
+                screen.blit(font.render(card["desc"], True, (226, 232, 240)), (rect.x + 22, rect.y + 115))
+
+        if state.game_over:
+            go = font_big.render("GAME OVER — Pressione B para reiniciar", True, (252, 165, 165))
+            screen.blit(go, go.get_rect(center=(WIDTH // 2, HEIGHT // 2)))
+
+        pygame.display.flip()
+
+    pygame.quit()
+
+
+def run_panda3d() -> None:
+    from direct.showbase.ShowBase import ShowBase
+    from direct.task import Task
+    from panda3d.core import TextNode
+
+    class RoguelikePanda3D(ShowBase):
+        def __init__(self) -> None:
+            super().__init__()
+            self.state = GameState()
+            self.hud = TextNode("hud")
+            hud_np = self.aspect2d.attachNewNode(self.hud)
+            hud_np.setScale(0.05)
+            hud_np.setPos(-1.2, 0, 0.85)
+            self.last_time = time.time()
+            self.taskMgr.add(self._loop, "game_loop")
+
+        def _loop(self, task):
+            now = time.time()
+            dt = min(now - self.last_time, 0.1)
+            self.last_time = now
+            self.state.update(dt, 0.0, 0.0, False)
+            self.hud.setText(f"HP: {self.state.hp}/{self.state.max_hp} | LVL: {self.state.level}")
+            return Task.cont
+
+    RoguelikePanda3D().run()
+
+
+if __name__ == "__main__":
+    args = [a.lower() for a in sys.argv[1:]]
+    if "--mode" in args:
+        idx = args.index("--mode")
+        mode = args[idx + 1] if idx + 1 < len(args) else ""
+        if mode == "panda3d":
+            run_panda3d()
+        elif mode == "pygame":
+            run_pygame()
+        else:
+            run_streamlit()
+    elif is_streamlit_runtime() or not _has_display():
+        run_streamlit()
+    else:
+        run_pygame()
