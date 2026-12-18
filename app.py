@@ -4,6 +4,11 @@ Arquivo único combinando:
 - Streamlit + Pandas (painel web e simulador jogável no navegador)
 - Pygame-CE (jogo 2D em janela nativa)
 - Panda3D (modo 3D opcional via --mode panda3d, quando instalado localmente)
+
+Execução:
+    streamlit run app.py
+    python app.py --mode pygame
+    python app.py --mode panda3d
 """
 
 from __future__ import annotations
@@ -302,7 +307,7 @@ def run_streamlit() -> None:
             st.caption("Janela nativa (apenas execução local):")
             l1, l2 = st.columns(2)
             if l1.button("Abrir Pygame local"):
-                subprocess.Popen([sys.executable, os.path.abspath(__file__)])
+                subprocess.Popen([sys.executable, os.path.abspath(__file__), "--mode", "pygame"])
             if l2.button("Abrir Panda3D local"):
                 subprocess.Popen([sys.executable, os.path.abspath(__file__), "--mode", "panda3d"])
     except Exception as exc:
@@ -310,7 +315,6 @@ def run_streamlit() -> None:
 
 
 def run_pygame() -> None:
-    os.environ.setdefault("SDL_VIDEODRIVER", "dummy") if not _has_display() else None
     import pygame
 
     pygame.init()
@@ -412,9 +416,17 @@ def run_panda3d() -> None:
 
 
 if __name__ == "__main__":
-    if is_streamlit_runtime():
+    args = [a.lower() for a in sys.argv[1:]]
+    if "--mode" in args:
+        idx = args.index("--mode")
+        mode = args[idx + 1] if idx + 1 < len(args) else ""
+        if mode == "panda3d":
+            run_panda3d()
+        elif mode == "pygame":
+            run_pygame()
+        else:
+            run_streamlit()
+    elif is_streamlit_runtime() or not _has_display():
         run_streamlit()
-    elif "--mode" in sys.argv and "panda3d" in sys.argv:
-        run_panda3d()
     else:
         run_pygame()
