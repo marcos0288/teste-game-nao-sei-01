@@ -1,14 +1,9 @@
 """
-roguelike01.teste
+roguelike01.teste (app.py)
 Arquivo único combinando:
 - Streamlit + Pandas (painel web e simulador jogável no navegador)
-- Pygame (jogo 2D em janela nativa)
-- Panda3D (modo 3D opcional via --mode panda3d)
-
-Execução:
-    streamlit run roguelike01_teste.py
-    python roguelike01_teste.py
-    python roguelike01_teste.py --mode panda3d
+- Pygame-CE (jogo 2D em janela nativa)
+- Panda3D (modo 3D opcional via --mode panda3d, quando instalado localmente)
 """
 
 from __future__ import annotations
@@ -229,85 +224,93 @@ def run_streamlit() -> None:
     import streamlit as st
 
     st.set_page_config(page_title="roguelike01.teste", layout="wide")
-    st.title("roguelike01.teste — Painel e Simulador (Streamlit + Pandas)")
 
-    if "game_state" not in st.session_state:
-        st.session_state.game_state = GameState()
+    try:
+        st.title("roguelike01.teste — Painel e Simulador (Streamlit + Pandas)")
 
-    state: GameState = st.session_state.game_state
+        if "game_state" not in st.session_state:
+            st.session_state.game_state = GameState()
 
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    c1.metric("HP", f"{state.hp}/{state.max_hp}")
-    c2.metric("Nível", state.level)
-    c3.metric("XP", f"{state.xp}/{XP_PER_LEVEL}")
-    c4.metric("Dano", state.damage)
-    c5.metric("Vel. Ataque", f"{state.attack_speed:.0f}/s")
-    c6.metric("Abates", state.kills)
+        state: GameState = st.session_state.game_state
 
-    if state.choosing_upgrade:
-        st.warning(f"Nível {state.level}! Escolha 1 melhoria permanente:")
-        cols = st.columns(3)
-        for idx, card in enumerate(state.current_cards):
-            with cols[idx]:
-                if st.button(f"{idx + 1}", key=f"up_{idx}", use_container_width=True):
-                    state.apply_upgrade(idx)
-                    st.rerun()
-                st.caption(card["desc"])
+        c1, c2, c3, c4, c5, c6 = st.columns(6)
+        c1.metric("HP", f"{state.hp}/{state.max_hp}")
+        c2.metric("Nível", state.level)
+        c3.metric("XP", f"{state.xp}/{XP_PER_LEVEL}")
+        c4.metric("Dano", state.damage)
+        c5.metric("Vel. Ataque", f"{state.attack_speed:.0f}/s")
+        c6.metric("Abates", state.kills)
 
-    if state.game_over:
-        st.error("Game Over! Use Reiniciar (B) para começar de novo.")
+        if state.choosing_upgrade:
+            st.warning(f"Nível {state.level}! Escolha 1 melhoria permanente:")
+            cols = st.columns(3)
+            for idx, card in enumerate(state.current_cards):
+                with cols[idx]:
+                    if st.button(f"{idx + 1}", key=f"up_{idx}", use_container_width=True):
+                        state.apply_upgrade(idx)
+                        st.rerun()
+                    st.caption(card["desc"])
 
-    col_dir, col_act = st.columns([2, 1])
-    with col_dir:
-        st.subheader("Movimento (Setas)")
-        u1, u2, u3 = st.columns(3)
+        if state.game_over:
+            st.error("Game Over! Use Reiniciar (B) para começar de novo.")
+
+        col_dir, col_act = st.columns([2, 1])
         move_x, move_y = 0.0, 0.0
-        if u2.button("↑ Cima", use_container_width=True):
-            move_y = -1.0
-        d1, d2, d3 = st.columns(3)
-        if d1.button("← Esq", use_container_width=True):
-            move_x = -1.0
-        if d2.button("↓ Baixo", use_container_width=True):
-            move_y = 1.0
-        if d3.button("→ Dir", use_container_width=True):
-            move_x = 1.0
+        shoot_pressed = False
+        step_pressed = False
 
-    with col_act:
-        st.subheader("Ações (A / B)")
-        shoot_pressed = st.button("A — Atirar", use_container_width=True)
-        step_pressed = st.button("Avançar 1s (Spawn/Combate)", use_container_width=True)
-        if st.button("B — Reiniciar Jogo", use_container_width=True):
-            state.reset()
+        with col_dir:
+            st.subheader("Movimento (Setas)")
+            _, u2, _ = st.columns(3)
+            if u2.button("↑ Cima", use_container_width=True):
+                move_y = -1.0
+            d1, d2, d3 = st.columns(3)
+            if d1.button("← Esq", use_container_width=True):
+                move_x = -1.0
+            if d2.button("↓ Baixo", use_container_width=True):
+                move_y = 1.0
+            if d3.button("→ Dir", use_container_width=True):
+                move_x = 1.0
+
+        with col_act:
+            st.subheader("Ações (A / B)")
+            shoot_pressed = st.button("A — Atirar", use_container_width=True)
+            step_pressed = st.button("Avançar 1s (Spawn/Combate)", use_container_width=True)
+            if st.button("B — Reiniciar Jogo", use_container_width=True):
+                state.reset()
+                st.rerun()
+
+        if move_x != 0 or move_y != 0 or shoot_pressed or step_pressed:
+            ticks = 10 if step_pressed else 2
+            for _ in range(ticks):
+                state.update(0.1, move_x, move_y, shoot_pressed)
             st.rerun()
 
-    if move_x != 0 or move_y != 0 or shoot_pressed or step_pressed:
-        ticks = 10 if step_pressed else 2
-        for _ in range(ticks):
-            state.update(0.1, move_x, move_y, shoot_pressed)
-        st.rerun()
+        st.subheader("Telemetria de Mobs (Pandas)")
+        if state.mobs:
+            mobs_df = pd.DataFrame(
+                [{"x": round(m.x, 1), "y": round(m.y, 1), "hp": m.hp, "max_hp": m.max_hp} for m in state.mobs]
+            )
+            st.dataframe(mobs_df, use_container_width=True, hide_index=True)
+        else:
+            st.info("Nenhum mob ativo no momento. Avance o tempo para testar o spawn a cada 5s.")
 
-    st.subheader("Telemetria de Mobs (Pandas)")
-    if state.mobs:
-        mobs_df = pd.DataFrame(
-            [{"x": round(m.x, 1), "y": round(m.y, 1), "hp": m.hp, "max_hp": m.max_hp} for m in state.mobs]
-        )
-        st.dataframe(mobs_df, use_container_width=True, hide_index=True)
-    else:
-        st.info("Nenhum mob ativo no momento. Avance o tempo para testar o spawn a cada 5s.")
-
-    st.divider()
-    if not _has_display():
-        st.caption("Ambiente sem servidor gráfico (ex.: Streamlit Cloud): use o simulador web acima.")
-    else:
-        st.caption("Janela nativa (apenas execução local):")
-        l1, l2 = st.columns(2)
-        if l1.button("Abrir Pygame local"):
-            subprocess.Popen([sys.executable, os.path.abspath(__file__)])
-        if l2.button("Abrir Panda3D local"):
-            subprocess.Popen([sys.executable, os.path.abspath(__file__), "--mode", "panda3d"])
+        st.divider()
+        if not _has_display():
+            st.caption("Ambiente sem servidor gráfico (Streamlit Cloud): use o simulador web acima.")
+        else:
+            st.caption("Janela nativa (apenas execução local):")
+            l1, l2 = st.columns(2)
+            if l1.button("Abrir Pygame local"):
+                subprocess.Popen([sys.executable, os.path.abspath(__file__)])
+            if l2.button("Abrir Panda3D local"):
+                subprocess.Popen([sys.executable, os.path.abspath(__file__), "--mode", "panda3d"])
+    except Exception as exc:
+        st.exception(exc)
 
 
 def run_pygame() -> None:
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy") if not _has_display() else None
     import pygame
 
     pygame.init()
