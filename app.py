@@ -209,6 +209,10 @@ class GameState:
                     break
 
 
+def _has_display() -> bool:
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+
+
 def is_streamlit_runtime() -> bool:
     if os.environ.get("ROGUELIKE_FORCE_STREAMLIT") == "1":
         return True
@@ -292,12 +296,15 @@ def run_streamlit() -> None:
         st.info("Nenhum mob ativo no momento. Avance o tempo para testar o spawn a cada 5s.")
 
     st.divider()
-    st.caption("Janela nativa (apenas execução local, fora do Streamlit Cloud):")
-    l1, l2 = st.columns(2)
-    if l1.button("Abrir Pygame local"):
-        subprocess.Popen([sys.executable, os.path.abspath(__file__)])
-    if l2.button("Abrir Panda3D local"):
-        subprocess.Popen([sys.executable, os.path.abspath(__file__), "--mode", "panda3d"])
+    if not _has_display():
+        st.caption("Ambiente sem servidor gráfico (ex.: Streamlit Cloud): use o simulador web acima.")
+    else:
+        st.caption("Janela nativa (apenas execução local):")
+        l1, l2 = st.columns(2)
+        if l1.button("Abrir Pygame local"):
+            subprocess.Popen([sys.executable, os.path.abspath(__file__)])
+        if l2.button("Abrir Panda3D local"):
+            subprocess.Popen([sys.executable, os.path.abspath(__file__), "--mode", "panda3d"])
 
 
 def run_pygame() -> None:
@@ -308,9 +315,9 @@ def run_pygame() -> None:
     pygame.display.set_caption("roguelike01.teste - Pygame")
     clock = pygame.time.Clock()
 
-    font = pygame.font.SysFont("consolas", 20)
-    font_big = pygame.font.SysFont("consolas", 36, bold=True)
-    font_card = pygame.font.SysFont("consolas", 18, bold=True)
+    font = pygame.font.Font(None, 24)
+    font_big = pygame.font.Font(None, 42)
+    font_card = pygame.font.Font(None, 22)
 
     state = GameState()
     card_rects: List[pygame.Rect] = []
