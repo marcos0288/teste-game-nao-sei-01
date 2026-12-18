@@ -1,40 +1,33 @@
 """
 roguelike01.teste
 Arquivo único combinando:
-- Pygame (jogo 2D interativo principal)
+- Streamlit + Pandas (painel web e simulador jogável no navegador)
+- Pygame (jogo 2D em janela nativa)
 - Panda3D (modo 3D opcional via --mode panda3d)
-- Streamlit + Pandas (painel de controle/telemetria quando executado com `streamlit run`)
-
-Instalação:
-    pip install pygame streamlit pandas panda3d
 
 Execução:
-    python roguelike01_teste.py                # Modo Pygame (padrão)
-    python roguelike01_teste.py --mode panda3d # Modo Panda3D (opcional)
-    streamlit run roguelike01_teste.py         # Painel Streamlit + Pandas
+    streamlit run roguelike01_teste.py
+    python roguelike01_teste.py
+    python roguelike01_teste.py --mode panda3d
 """
 
 from __future__ import annotations
 
 import math
+import os
 import random
 import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
-
-
-# ============================================================================
-# REGRAS E ESTADO DO JOGO (CORE DESACOPLADO)
-# ============================================================================
+from typing import List, Tuple
 
 WIDTH, HEIGHT = 900, 600
-SPAWN_INTERVAL = 5.0  # 1 novo mob a cada 5 segundos
+SPAWN_INTERVAL = 5.0
 MOB_BASE_HP = 2
 PLAYER_BASE_HP = 10
 PLAYER_BASE_DMG = 1
-PLAYER_BASE_ATK_SPEED = 2.0  # tiros por segundo (melhoria soma +1)
+PLAYER_BASE_ATK_SPEED = 2.0
 XP_PER_MOB = 1
 XP_PER_LEVEL = 10
 
@@ -95,7 +88,9 @@ class GameState:
     current_cards: List[dict] = field(default_factory=list)
 
     def reset(self) -> None:
-        self.__init__()
+        fresh = GameState()
+        for k, v in fresh.__dict__.items():
+            setattr(self, k, v)
 
     def spawn_mob(self) -> None:
         side = random.choice(["top", "bottom", "left", "right"])
@@ -130,8 +125,6 @@ class GameState:
 
     def open_level_up(self) -> None:
         self.choosing_upgrade = True
-        # Sorteia 3 cartas aleatórias (com reposição caso queira permitir repetição,
-        # ou sample sem reposição para sempre exibir as 3 distintas embaralhadas)
         self.current_cards = [random.choice(UPGRADE_POOL) for _ in range(3)]
 
     def apply_upgrade(self, card_index: int) -> None:
@@ -156,7 +149,6 @@ class GameState:
         if self.fire_timer > 0:
             self.fire_timer -= dt
 
-        # Movimento do jogador
         if move_x != 0 or move_y != 0:
             length = math.hypot(move_x, move_y)
             nx, ny = move_x / length, move_y / length
@@ -166,17 +158,14 @@ class GameState:
             self.player_x = max(self.player_radius, min(WIDTH - self.player_radius, self.player_x))
             self.player_y = max(self.player_radius, min(HEIGHT - self.player_radius, self.player_y))
 
-        # Tiro (tecla A)
         if shooting:
             self.shoot()
 
-        # Spawn infinito a cada 5 segundos
         self.spawn_timer += dt
         if self.spawn_timer >= SPAWN_INTERVAL:
             self.spawn_timer -= SPAWN_INTERVAL
             self.spawn_mob()
 
-        # Atualiza balas
         for bullet in self.bullets[:]:
             bullet.x += bullet.vx * dt
             bullet.y += bullet.vy * dt
@@ -201,7 +190,6 @@ class GameState:
             if hit and bullet in self.bullets:
                 self.bullets.remove(bullet)
 
-        # Atualiza mobs e dano ao jogador
         for mob in self.mobs:
             if mob.attack_cooldown > 0:
                 mob.attack_cooldown -= dt
@@ -221,9 +209,96 @@ class GameState:
                     break
 
 
-# ============================================================================
-# MODO 1: PYGAME (JOGO 2D COMPLETO)
-# ============================================================================
+def is_streamlit_runtime() -> bool:
+    if os.environ.get("ROGUELIKE_FORCE_STREAMLIT") == "1":
+        return True
+    try:
+        from streamlit.runtime.scriptrunner import is_running_with_streamlit
+
+        return bool(is_running_with_streamlit())
+    except Exception:
+        return False
+
+
+def run_streamlit() -> None:
+    import pandas as pd
+    import streamlit as st
+
+    st.set_page_config(page_title="roguelike01.teste", layout="wide")
+    st.title("roguelike01.teste — Painel e Simulador (Streamlit + Pandas)")
+
+    if "game_state" not in st.session_state:
+        st.session_state.game_state = GameState()
+
+    state: GameState = st.session_state.game_state
+
+    c1, c2, c3, c4, c5, c6 = st.columns(6)
+    c1.metric("HP", f"{state.hp}/{state.max_hp}")
+    c2.metric("Nível", state.level)
+    c3.metric("XP", f"{state.xp}/{XP_PER_LEVEL}")
+    c4.metric("Dano", state.damage)
+    c5.metric("Vel. Ataque", f"{state.attack_speed:.0f}/s")
+    c6.metric("Abates", state.kills)
+
+    if state.choosing_upgrade:
+        st.warning(f"Nível {state.level}! Escolha 1 melhoria permanente:")
+        cols = st.columns(3)
+        for idx, card in enumerate(state.current_cards):
+            with cols[idx]:
+                if st.button(f"{idx + 1}", key=f"up_{idx}", use_container_width=True):
+                    state.apply_upgrade(idx)
+                    st.rerun()
+                st.caption(card["desc"])
+
+    if state.game_over:
+        st.error("Game Over! Use Reiniciar (B) para começar de novo.")
+
+    col_dir, col_act = st.columns([2, 1])
+    with col_dir:
+        st.subheader("Movimento (Setas)")
+        u1, u2, u3 = st.columns(3)
+        move_x, move_y = 0.0, 0.0
+        if u2.button("↑ Cima", use_container_width=True):
+            move_y = -1.0
+        d1, d2, d3 = st.columns(3)
+        if d1.button("← Esq", use_container_width=True):
+            move_x = -1.0
+        if d2.button("↓ Baixo", use_container_width=True):
+            move_y = 1.0
+        if d3.button("→ Dir", use_container_width=True):
+            move_x = 1.0
+
+    with col_act:
+        st.subheader("Ações (A / B)")
+        shoot_pressed = st.button("A — Atirar", use_container_width=True)
+        step_pressed = st.button("Avançar 1s (Spawn/Combate)", use_container_width=True)
+        if st.button("B — Reiniciar Jogo", use_container_width=True):
+            state.reset()
+            st.rerun()
+
+    if move_x != 0 or move_y != 0 or shoot_pressed or step_pressed:
+        ticks = 10 if step_pressed else 2
+        for _ in range(ticks):
+            state.update(0.1, move_x, move_y, shoot_pressed)
+        st.rerun()
+
+    st.subheader("Telemetria de Mobs (Pandas)")
+    if state.mobs:
+        mobs_df = pd.DataFrame(
+            [{"x": round(m.x, 1), "y": round(m.y, 1), "hp": m.hp, "max_hp": m.max_hp} for m in state.mobs]
+        )
+        st.dataframe(mobs_df, use_container_width=True, hide_index=True)
+    else:
+        st.info("Nenhum mob ativo no momento. Avance o tempo para testar o spawn a cada 5s.")
+
+    st.divider()
+    st.caption("Janela nativa (apenas execução local, fora do Streamlit Cloud):")
+    l1, l2 = st.columns(2)
+    if l1.button("Abrir Pygame local"):
+        subprocess.Popen([sys.executable, os.path.abspath(__file__)])
+    if l2.button("Abrir Panda3D local"):
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "--mode", "panda3d"])
+
 
 def run_pygame() -> None:
     import pygame
@@ -243,7 +318,6 @@ def run_pygame() -> None:
     running = True
     while running:
         dt = clock.tick(60) / 1000.0
-
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -257,126 +331,48 @@ def run_pygame() -> None:
                         state.apply_upgrade(1)
                     elif event.key in (pygame.K_3, pygame.K_KP3):
                         state.apply_upgrade(2)
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                if state.choosing_upgrade:
-                    for i, rect in enumerate(card_rects):
-                        if rect.collidepoint(event.pos):
-                            state.apply_upgrade(i)
-                            break
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and state.choosing_upgrade:
+                for i, rect in enumerate(card_rects):
+                    if rect.collidepoint(event.pos):
+                        state.apply_upgrade(i)
+                        break
 
         keys = pygame.key.get_pressed()
         move_x = (1 if keys[pygame.K_RIGHT] else 0) - (1 if keys[pygame.K_LEFT] else 0)
         move_y = (1 if keys[pygame.K_DOWN] else 0) - (1 if keys[pygame.K_UP] else 0)
-        shooting = keys[pygame.K_a]
+        state.update(dt, move_x, move_y, keys[pygame.K_a])
 
-        state.update(dt, move_x, move_y, shooting)
-
-        # Renderização
         screen.fill((22, 24, 30))
-
-        # Grade sutil
-        for x in range(0, WIDTH, 50):
-            pygame.draw.line(screen, (32, 35, 44), (x, 0), (x, HEIGHT))
-        for y in range(0, HEIGHT, 50):
-            pygame.draw.line(screen, (32, 35, 44), (0, y), (WIDTH, y))
-
-        # Jogador
-        pygame.draw.circle(
-            screen,
-            (80, 200, 120),
-            (int(state.player_x), int(state.player_y)),
-            state.player_radius,
-        )
-        # Indicador de mira
-        aim_x = int(state.player_x + state.aim_dir[0] * (state.player_radius + 10))
-        aim_y = int(state.player_y + state.aim_dir[1] * (state.player_radius + 10))
-        pygame.draw.line(screen, (220, 255, 220), (int(state.player_x), int(state.player_y)), (aim_x, aim_y), 3)
-
-        # Balas
+        pygame.draw.circle(screen, (80, 200, 120), (int(state.player_x), int(state.player_y)), state.player_radius)
         for bullet in state.bullets:
             pygame.draw.circle(screen, (255, 220, 70), (int(bullet.x), int(bullet.y)), bullet.radius)
-
-        # Mobs
         for mob in state.mobs:
             pygame.draw.circle(screen, (220, 70, 80), (int(mob.x), int(mob.y)), mob.radius)
-            # Barra de vida do mob
-            bar_w = 30
-            ratio = max(0, mob.hp / mob.max_hp)
-            pygame.draw.rect(screen, (60, 20, 20), (mob.x - bar_w / 2, mob.y - mob.radius - 10, bar_w, 5))
-            pygame.draw.rect(screen, (255, 90, 90), (mob.x - bar_w / 2, mob.y - mob.radius - 10, bar_w * ratio, 5))
 
-        # HUD
-        hud_text = (
-            f"HP: {state.hp}/{state.max_hp}   |   "
-            f"LVL: {state.level}   |   "
-            f"XP: {state.xp}/{XP_PER_LEVEL}   |   "
-            f"DMG: {state.damage}   |   "
-            f"ATK SPD: {state.attack_speed:.0f}/s   |   "
-            f"ABATES: {state.kills}"
+        hud = (
+            f"HP: {state.hp}/{state.max_hp} | LVL: {state.level} | XP: {state.xp}/{XP_PER_LEVEL} | "
+            f"DMG: {state.damage} | ATK: {state.attack_speed:.0f}/s | ABATES: {state.kills}"
         )
-        screen.blit(font.render(hud_text, True, (235, 235, 240)), (18, 14))
-        controls = "Setas: Mover | A: Atirar | B: Reiniciar"
-        screen.blit(font.render(controls, True, (150, 155, 170)), (18, HEIGHT - 32))
+        screen.blit(font.render(hud, True, (235, 235, 240)), (18, 14))
 
-        # Overlay de escolha de cartas ao subir de nível
         card_rects = []
         if state.choosing_upgrade:
-            overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-            overlay.fill((0, 0, 0, 185))
-            screen.blit(overlay, (0, 0))
-
-            title = font_big.render(f"NÍVEL {state.level}! ESCOLHA 1 CARTA (1, 2, 3 ou clique)", True, (255, 220, 90))
-            screen.blit(title, title.get_rect(center=(WIDTH // 2, 130)))
-
-            card_w, card_h, gap = 240, 260, 30
+            card_w, card_h, gap = 240, 220, 30
             start_x = (WIDTH - (card_w * 3 + gap * 2)) // 2
-            y = 200
             for i, card in enumerate(state.current_cards):
-                rect = pygame.Rect(start_x + i * (card_w + gap), y, card_w, card_h)
+                rect = pygame.Rect(start_x + i * (card_w + gap), 190, card_w, card_h)
                 card_rects.append(rect)
-                pygame.draw.rect(screen, (40, 44, 58), rect, border_radius=12)
-                pygame.draw.rect(screen, (255, 220, 90), rect, width=3, border_radius=12)
+                pygame.draw.rect(screen, (40, 44, 58), rect, border_radius=10)
+                screen.blit(font_card.render(f"{i+1}", True, (255, 220, 90)), (rect.x + 16, rect.y + 30))
 
-                num_surf = font_big.render(f"[{i + 1}]", True, (255, 220, 90))
-                screen.blit(num_surf, num_surf.get_rect(center=(rect.centerx, rect.y + 45)))
-
-                c_title = font_card.render(card["title"], True, (255, 255, 255))
-                screen.blit(c_title, c_title.get_rect(center=(rect.centerx, rect.y + 115)))
-
-                # Quebra simples da descrição
-                words = card["desc"].split()
-                lines, line = [], ""
-                for w in words:
-                    if len(line + " " + w) > 22:
-                        lines.append(line.strip())
-                        line = w
-                    else:
-                        line += " " + w
-                if line:
-                    lines.append(line.strip())
-
-                for j, l_txt in enumerate(lines):
-                    d_surf = font.render(l_txt, True, (200, 205, 220))
-                    screen.blit(d_surf, d_surf.get_rect(center=(rect.centerx, rect.y + 165 + j * 24)))
-
-        # Overlay de Game Over
         if state.game_over:
-            overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-            overlay.fill((40, 0, 0, 190))
-            screen.blit(overlay, (0, 0))
-            go_text = font_big.render("GAME OVER", True, (255, 90, 90))
-            sub_text = font.render("Pressione B para reiniciar o jogo", True, (240, 240, 240))
-            screen.blit(go_text, go_text.get_rect(center=(WIDTH // 2, HEIGHT // 2 - 20)))
-            screen.blit(sub_text, sub_text.get_rect(center=(WIDTH // 2, HEIGHT // 2 + 28)))
+            go = font_big.render("GAME OVER - Pressione B", True, (255, 90, 90))
+            screen.blit(go, go.get_rect(center=(WIDTH // 2, HEIGHT // 2)))
 
         pygame.display.flip()
 
     pygame.quit()
 
-
-# ============================================================================
-# MODO 2: PANDA3D (EXEMPLO DE INTEGRAÇÃO OPCIONAL)
-# ============================================================================
 
 def run_panda3d() -> None:
     from direct.showbase.ShowBase import ShowBase
@@ -386,104 +382,27 @@ def run_panda3d() -> None:
     class RoguelikePanda3D(ShowBase):
         def __init__(self) -> None:
             super().__init__()
-            self.disableMouse()
-            self.camera.setPos(0, -18, 12)
-            self.camera.lookAt(0, 0, 0)
-
             self.state = GameState()
             self.hud = TextNode("hud")
-            self.hud_np = self.aspect2d.attachNewNode(self.hud)
-            self.hud_np.setScale(0.055)
-            self.hud_np.setPos(-1.25, 0, 0.88)
-
-            self.keys = {"left": False, "right": False, "up": False, "down": False, "a": False}
-            for k in ["arrow_left", "arrow_right", "arrow_up", "arrow_down", "a"]:
-                short = k.replace("arrow_", "")
-                self.accept(k, self._set_key, [short, True])
-                self.accept(f"{k}-up", self._set_key, [short, False])
-
-            self.accept("b", self.state.reset)
-            self.accept("1", lambda: self.state.apply_upgrade(0))
-            self.accept("2", lambda: self.state.apply_upgrade(1))
-            self.accept("3", lambda: self.state.apply_upgrade(2))
-
+            hud_np = self.aspect2d.attachNewNode(self.hud)
+            hud_np.setScale(0.05)
+            hud_np.setPos(-1.2, 0, 0.85)
             self.last_time = time.time()
             self.taskMgr.add(self._loop, "game_loop")
-
-        def _set_key(self, key: str, value: bool) -> None:
-            self.keys[key] = value
 
         def _loop(self, task):
             now = time.time()
             dt = min(now - self.last_time, 0.1)
             self.last_time = now
-
-            mx = (1 if self.keys["right"] else 0) - (1 if self.keys["left"] else 0)
-            my = (1 if self.keys["up"] else 0) - (1 if self.keys["down"] else 0)
-            self.state.update(dt, mx, -my, self.keys["a"])
-
-            self.hud.setText(
-                f"roguelike01.teste (Panda3D)\n"
-                f"HP: {self.state.hp}/{self.state.max_hp} | LVL: {self.state.level} | "
-                f"XP: {self.state.xp}/{XP_PER_LEVEL} | Mobs: {len(self.state.mobs)}\n"
-                f"DMG: {self.state.damage} | Vel. Ataque: {self.state.attack_speed:.0f}/s\n"
-                f"Setas: Mover | A: Atirar | B: Reiniciar | 1/2/3: Upgrade"
-            )
+            self.state.update(dt, 0.0, 0.0, False)
+            self.hud.setText(f"HP: {self.state.hp}/{self.state.max_hp} | LVL: {self.state.level}")
             return Task.cont
 
     RoguelikePanda3D().run()
 
 
-# ============================================================================
-# MODO 3: STREAMLIT + PANDAS (PAINEL WEB)
-# ============================================================================
-
-def run_streamlit() -> None:
-    import pandas as pd
-    import streamlit as st
-
-    st.set_page_config(page_title="roguelike01.teste", layout="centered")
-    st.title("🎮 roguelike01.teste")
-    st.caption("Painel de regras e launcher (Streamlit + Pandas + Pygame + Panda3D)")
-
-    regras_df = pd.DataFrame(
-        [
-            {"Mecânica": "Spawn de mobs", "Valor": "1 novo inimigo a cada 5 segundos"},
-            {"Mecânica": "Vida do mob", "Valor": "2"},
-            {"Mecânica": "Dano do tiro inicial", "Valor": "1 (balas ilimitadas)"},
-            {"Mecânica": "XP por abate / Nível", "Valor": "1 XP / 10 XP para subir"},
-            {"Mecânica": "Vida inicial do jogador", "Valor": "10 (inimigo causa 1 de dano)"},
-            {"Mecânica": "Controles", "Valor": "Setas: mover | A: atirar | B: reiniciar"},
-        ]
-    )
-    st.dataframe(regras_df, use_container_width=True, hide_index=True)
-
-    st.subheader("Cartas de melhoria (Level Up)")
-    upgrades_df = pd.DataFrame(UPGRADE_POOL)[["title", "desc"]]
-    upgrades_df.columns = ["Melhoria", "Efeito permanente"]
-    st.table(upgrades_df)
-
-    col1, col2 = st.columns(2)
-    with col1:
-        if st.button("▶ Iniciar em Pygame"):
-            subprocess.Popen([sys.executable, __file__, "--mode", "pygame"])
-            st.success("Janela Pygame iniciada!")
-    with col2:
-        if st.button("🧊 Iniciar em Panda3D"):
-            subprocess.Popen([sys.executable, __file__, "--mode", "panda3d"])
-            st.success("Janela Panda3D iniciada!")
-
-
-# ============================================================================
-# ENTRYPOINT
-# ============================================================================
-
 if __name__ == "__main__":
-    # Detecta se está rodando via `streamlit run`
-    running_in_streamlit = "streamlit" in sys.modules and any(
-        "streamlit" in arg.lower() for arg in sys.argv
-    )
-    if running_in_streamlit:
+    if is_streamlit_runtime():
         run_streamlit()
     elif "--mode" in sys.argv and "panda3d" in sys.argv:
         run_panda3d()
