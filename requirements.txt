@@ -1,3 +1,4 @@
+streamlit
 pygame-ce
 pandas
 numpy
