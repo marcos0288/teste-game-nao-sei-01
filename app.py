@@ -1,14 +1,9 @@
 """
 roguelike01.teste (app.py)
 Arquivo único combinando:
-- Streamlit + Pandas (painel web e simulador jogável no navegador)
+- Streamlit + Pandas + HTML5 Canvas jogável no navegador (setas, A, B, 3 cartas)
 - Pygame-CE (jogo 2D em janela nativa)
 - Panda3D (modo 3D opcional via --mode panda3d, quando instalado localmente)
-
-Execução:
-    streamlit run app.py
-    python app.py --mode pygame
-    python app.py --mode panda3d
 """
 
 from __future__ import annotations
@@ -224,86 +219,225 @@ def is_streamlit_runtime() -> bool:
         return False
 
 
+def _canvas_game_html() -> str:
+    return """
+    <div style="display:flex;flex-direction:column;align-items:center;gap:8px;font-family:monospace;color:#eee;">
+      <canvas id="game" width="900" height="560" style="background:#16181e;border:2px solid #353a4a;border-radius:8px;max-width:100%;"></canvas>
+      <div style="font-size:13px;color:#b8c0d4;">
+        Clique dentro do canvas para focar • Setas: Mover • A: Atirar • B: Reiniciar • 1/2/3 ou clique: Carta de Level Up
+      </div>
+    </div>
+    <script>
+    (() => {
+      const canvas = document.getElementById("game");
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width, H = canvas.height;
+
+      const POOL = [
+        { id: "dmg", title: "+1 de Dano", desc: "Dano permanente +1" },
+        { id: "hp",  title: "+5 de Vida", desc: "HP max e atual +5" },
+        { id: "spd", title: "+1 Vel. Ataque", desc: "Tiros/seg +1" }
+      ];
+
+      let state;
+      function resetState() {
+        state = {
+          px: W / 2, py: H / 2, pr: 18, speed: 260,
+          aimX: 1, aimY: 0,
+          hp: 10, maxHp: 10, dmg: 1, atkSpeed: 2,
+          xp: 0, level: 1, kills: 0,
+          spawnTimer: 0, fireTimer: 0,
+          bullets: [], mobs: [],
+          gameOver: false, choosing: false, cards: []
+        };
+      }
+      resetState();
+
+      const keys = {};
+      window.addEventListener("keydown", (e) => {
+        const k = e.key.toLowerCase();
+        if (["arrowup","arrowdown","arrowleft","arrowright"," "].includes(k)) e.preventDefault();
+        keys[k] = true;
+        if (k === "b") resetState();
+        if (state.choosing) {
+          if (k === "1") applyCard(0);
+          if (k === "2") applyCard(1);
+          if (k === "3") applyCard(2);
+        }
+      });
+      window.addEventListener("keyup", (e) => { keys[e.key.toLowerCase()] = false; });
+
+      function spawnMob() {
+        const side = ["top","bottom","left","right"][Math.floor(Math.random()*4)];
+        const m = 20;
+        let x = m, y = m;
+        if (side === "top") { x = Math.random()*(W-2*m)+m; y = m; }
+        if (side === "bottom") { x = Math.random()*(W-2*m)+m; y = H-m; }
+        if (side === "left") { x = m; y = Math.random()*(H-2*m)+m; }
+        if (side === "right") { x = W-m; y = Math.random()*(H-2*m)+m; }
+        state.mobs.push({ x, y, hp: 2, maxHp: 2, speed: 95, r: 18, cd: 0 });
+      }
+
+      function openCards() {
+        state.choosing = true;
+        state.cards = [0,1,2].map(() => POOL[Math.floor(Math.random()*POOL.length)]);
+      }
+
+      function applyCard(i) {
+        if (!state.choosing || !state.cards[i]) return;
+        const c = state.cards[i];
+        if (c.id === "dmg") state.dmg += 1;
+        if (c.id === "hp") { state.maxHp += 5; state.hp += 5; }
+        if (c.id === "spd") state.atkSpeed += 1;
+        state.choosing = false;
+        state.cards = [];
+      }
+
+      let cardRects = [];
+      canvas.addEventListener("click", (e) => {
+        if (!state.choosing) return;
+        const r = canvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) * (W / r.width);
+        const y = (e.clientY - r.top) * (H / r.height);
+        cardRects.forEach((box, i) => {
+          if (x >= box.x && x <= box.x+box.w && y >= box.y && y <= box.y+box.h) applyCard(i);
+        });
+      });
+
+      let last = performance.now();
+      function loop(now) {
+        const dt = Math.min((now - last) / 1000, 0.05);
+        last = now;
+
+        if (!state.gameOver && !state.choosing) {
+          if (state.fireTimer > 0) state.fireTimer -= dt;
+          let mx = (keys["arrowright"]?1:0) - (keys["arrowleft"]?1:0);
+          let my = (keys["arrowdown"]?1:0) - (keys["arrowup"]?1:0);
+          if (mx || my) {
+            const len = Math.hypot(mx, my) || 1;
+            state.aimX = mx/len; state.aimY = my/len;
+            state.px = Math.max(state.pr, Math.min(W-state.pr, state.px + state.aimX*state.speed*dt));
+            state.py = Math.max(state.pr, Math.min(H-state.pr, state.py + state.aimY*state.speed*dt));
+          }
+          if (keys["a"] && state.fireTimer <= 0) {
+            state.bullets.push({
+              x: state.px + state.aimX*(state.pr+6),
+              y: state.py + state.aimY*(state.pr+6),
+              vx: state.aimX*560, vy: state.aimY*560,
+              dmg: state.dmg, r: 5
+            });
+            state.fireTimer = 1 / Math.max(state.atkSpeed, 0.1);
+          }
+
+          state.spawnTimer += dt;
+          if (state.spawnTimer >= 5.0) { state.spawnTimer -= 5.0; spawnMob(); }
+
+          for (let i = state.bullets.length-1; i >= 0; i--) {
+            const b = state.bullets[i];
+            b.x += b.vx*dt; b.y += b.vy*dt;
+            if (b.x<0||b.x>W||b.y<0||b.y>H) { state.bullets.splice(i,1); continue; }
+            for (let j = state.mobs.length-1; j >= 0; j--) {
+              const m = state.mobs[j];
+              if (Math.hypot(b.x-m.x, b.y-m.y) <= b.r+m.r) {
+                m.hp -= b.dmg;
+                state.bullets.splice(i,1);
+                if (m.hp <= 0) {
+                  state.mobs.splice(j,1);
+                  state.kills += 1;
+                  state.xp += 1;
+                  if (state.xp >= 10) { state.xp -= 10; state.level += 1; openCards(); }
+                }
+                break;
+              }
+            }
+          }
+
+          for (const m of state.mobs) {
+            if (m.cd > 0) m.cd -= dt;
+            const dx = state.px-m.x, dy = state.py-m.y;
+            const d = Math.hypot(dx,dy) || 1;
+            m.x += (dx/d)*m.speed*dt; m.y += (dy/d)*m.speed*dt;
+            if (d <= state.pr+m.r && m.cd <= 0) {
+              state.hp -= 1; m.cd = 1.0;
+              if (state.hp <= 0) { state.hp = 0; state.gameOver = true; break; }
+            }
+          }
+        }
+
+        // Render
+        ctx.fillStyle = "#16181e"; ctx.fillRect(0,0,W,H);
+        ctx.strokeStyle = "#20232c";
+        for (let x=0;x<W;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();}
+        for (let y=0;y<H;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+
+        ctx.fillStyle = "#50c878";
+        ctx.beginPath(); ctx.arc(state.px, state.py, state.pr, 0, Math.PI*2); ctx.fill();
+
+        ctx.fillStyle = "#ffdc46";
+        for (const b of state.bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI*2); ctx.fill(); }
+
+        for (const m of state.mobs) {
+          ctx.fillStyle = "#dc4650";
+          ctx.beginPath(); ctx.arc(m.x, m.y, m.r, 0, Math.PI*2); ctx.fill();
+          ctx.fillStyle = "#ff6b6b";
+          ctx.fillRect(m.x-15, m.y-m.r-10, 30*(m.hp/m.maxHp), 5);
+        }
+
+        ctx.fillStyle = "#ebebf0"; ctx.font = "16px monospace";
+        ctx.fillText(`HP:${state.hp}/${state.maxHp} | LVL:${state.level} | XP:${state.xp}/10 | DMG:${state.dmg} | ATK:${state.atkSpeed}/s | ABATES:${state.kills}`, 16, 26);
+
+        cardRects = [];
+        if (state.choosing) {
+          ctx.fillStyle = "rgba(0,0,0,0.75)"; ctx.fillRect(0,0,W,H);
+          ctx.fillStyle = "#ffdc5a"; ctx.font = "26px monospace";
+          ctx.fillText(`NÍVEL ${state.level} — ESCOLHA 1 CARTA`, 220, 130);
+          const cw=240, ch=190, gap=30, sx=(W-(cw*3+gap*2))/2;
+          state.cards.forEach((c,i) => {
+            const box = {x:sx+i*(cw+gap), y:180, w:cw, h:ch};
+            cardRects.push(box);
+            ctx.fillStyle="#282c3a"; ctx.fillRect(box.x,box.y,box.w,box.h);
+            ctx.strokeStyle="#ffdc5a"; ctx.lineWidth=2; ctx.strokeRect(box.x,box.y,box.w,box.h);
+            ctx.fillStyle="#ffdc5a"; ctx.font="20px monospace"; ctx.fillText(`[${i+1}] ${c.title}`, box.x+16, box.y+55);
+            ctx.fillStyle="#d0d6e6"; ctx.font="15px monospace"; ctx.fillText(c.desc, box.x+16, box.y+105);
+          });
+        }
+
+        if (state.gameOver) {
+          ctx.fillStyle = "rgba(60,0,0,0.78)"; ctx.fillRect(0,0,W,H);
+          ctx.fillStyle = "#ff5a5a"; ctx.font = "38px monospace";
+          ctx.fillText("GAME OVER — Pressione B", 215, H/2);
+        }
+
+        requestAnimationFrame(loop);
+      }
+      requestAnimationFrame(loop);
+    })();
+    </script>
+    """
+
+
 def run_streamlit() -> None:
     import pandas as pd
     import streamlit as st
+    import streamlit.components.v1 as components
 
     st.set_page_config(page_title="roguelike01.teste", layout="wide")
 
     try:
-        st.title("roguelike01.teste — Painel e Simulador (Streamlit + Pandas)")
+        st.title("roguelike01.teste — Jogável no Navegador (Streamlit + Pandas)")
+        components.html(_canvas_game_html(), height=620, scrolling=False)
 
-        if "game_state" not in st.session_state:
-            st.session_state.game_state = GameState()
+        regras_df = pd.DataFrame(
+            [
+                {"Parâmetro": "Spawn", "Regra": "1 mob a cada 5s (progressão infinita)"},
+                {"Parâmetro": "Combate", "Regra": "Mob 2 HP | Tiro infinito 1 dano | Ataque mob 1 dano"},
+                {"Parâmetro": "Progressão", "Regra": "1 XP/abate | 10 XP/nível | Jogador 10 HP inicial"},
+                {"Parâmetro": "Cartas (3 aleatórias)", "Regra": "+1 de dano, +5 de vida, +1 de velocidade de ataque"},
+            ]
+        )
+        st.dataframe(regras_df, use_container_width=True, hide_index=True)
 
-        state: GameState = st.session_state.game_state
-
-        c1, c2, c3, c4, c5, c6 = st.columns(6)
-        c1.metric("HP", f"{state.hp}/{state.max_hp}")
-        c2.metric("Nível", state.level)
-        c3.metric("XP", f"{state.xp}/{XP_PER_LEVEL}")
-        c4.metric("Dano", state.damage)
-        c5.metric("Vel. Ataque", f"{state.attack_speed:.0f}/s")
-        c6.metric("Abates", state.kills)
-
-        if state.choosing_upgrade:
-            st.warning(f"Nível {state.level}! Escolha 1 melhoria permanente:")
-            cols = st.columns(3)
-            for idx, card in enumerate(state.current_cards):
-                with cols[idx]:
-                    if st.button(f"{idx + 1}", key=f"up_{idx}", use_container_width=True):
-                        state.apply_upgrade(idx)
-                        st.rerun()
-                    st.caption(card["desc"])
-
-        if state.game_over:
-            st.error("Game Over! Use Reiniciar (B) para começar de novo.")
-
-        col_dir, col_act = st.columns([2, 1])
-        move_x, move_y = 0.0, 0.0
-        shoot_pressed = False
-        step_pressed = False
-
-        with col_dir:
-            st.subheader("Movimento (Setas)")
-            _, u2, _ = st.columns(3)
-            if u2.button("↑ Cima", use_container_width=True):
-                move_y = -1.0
-            d1, d2, d3 = st.columns(3)
-            if d1.button("← Esq", use_container_width=True):
-                move_x = -1.0
-            if d2.button("↓ Baixo", use_container_width=True):
-                move_y = 1.0
-            if d3.button("→ Dir", use_container_width=True):
-                move_x = 1.0
-
-        with col_act:
-            st.subheader("Ações (A / B)")
-            shoot_pressed = st.button("A — Atirar", use_container_width=True)
-            step_pressed = st.button("Avançar 1s (Spawn/Combate)", use_container_width=True)
-            if st.button("B — Reiniciar Jogo", use_container_width=True):
-                state.reset()
-                st.rerun()
-
-        if move_x != 0 or move_y != 0 or shoot_pressed or step_pressed:
-            ticks = 10 if step_pressed else 2
-            for _ in range(ticks):
-                state.update(0.1, move_x, move_y, shoot_pressed)
-            st.rerun()
-
-        st.subheader("Telemetria de Mobs (Pandas)")
-        if state.mobs:
-            mobs_df = pd.DataFrame(
-                [{"x": round(m.x, 1), "y": round(m.y, 1), "hp": m.hp, "max_hp": m.max_hp} for m in state.mobs]
-            )
-            st.dataframe(mobs_df, use_container_width=True, hide_index=True)
-        else:
-            st.info("Nenhum mob ativo no momento. Avance o tempo para testar o spawn a cada 5s.")
-
-        st.divider()
-        if not _has_display():
-            st.caption("Ambiente sem servidor gráfico (Streamlit Cloud): use o simulador web acima.")
-        else:
+        if _has_display():
             st.caption("Janela nativa (apenas execução local):")
             l1, l2 = st.columns(2)
             if l1.button("Abrir Pygame local"):
